@@ -35,6 +35,30 @@ CREATE TABLE IF NOT EXISTS backups (
   status TEXT DEFAULT 'ok',
   message TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  cmid TEXT NOT NULL,
+  app TEXT NOT NULL,
+  machine TEXT DEFAULT '',
+  sku TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS activity_ts ON activity(ts);
+CREATE TABLE IF NOT EXISTS client_seen (
+  cmid TEXT NOT NULL,
+  app TEXT NOT NULL,
+  last INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (cmid, app)
+);
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  check_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,
@@ -98,6 +122,22 @@ DEFAULTS = {
     "net.kms_restrict": False,       # True = only kms_acl may use the KMS port
     "net.blocked_alerted": {},
     "net.last_error": "",
+    # Health checks and alerts (see health.py)
+    "health.interval": 5,            # minutes between check runs
+    "health.alert_after": 2,         # consecutive failed runs before a mail goes out
+    "health.overdue_days": 14,       # client renews every 7 days; later than this = overdue
+    "health.risk_days": 120,         # activation expires after 180 days without contact
+    "health.backup_max_days": 2,
+    "health.disk_pct": 85,
+    "health.mail_recovery": True,
+    "health.repeat_hours": 24,       # 0 = never repeat an open alert
+    "health.weekly_summary": False,
+    "health.mail": {},               # check id -> mail on/off (missing = default of the check)
+    "health.state": {},              # check id -> {status, since, fails, alerted, last_alert}
+    "health.results": [],            # last run, for the page
+    "health.last_run": 0,
+    "health.remote_cache": {},       # remote backup reachability is checked at most hourly
+    "activity.ignored": [],          # "cmid|app" of clients left out of the attention list
     # First steps checklist on the dashboard
     "onboarding.dismissed": False,
     # Updates

@@ -1,29 +1,88 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% block title %}{{ t('Products & keys') }}{% endblock %}
+{% block title %}{{ t('Key library') }}{% endblock %}
+{% macro keycard(grp) %}
+<section class="card{{ ' is-wide' if grp.skus|length > 8 }}">
+  <div class="card-head"><h2 style="font-size:17px">{{ grp.title }}</h2>{% if grp.retail %}<span class="badge b-neutral">{{ t('Retail, cannot use KMS') }}</span>{% endif %}</div>
+  <div class="key-rows">
+  {% for s in grp.skus %}{% set kid = 'k' ~ loop.index ~ '-' ~ (s.id or s.gvlk)|replace('-', '') %}
+  <div class="key-row{{ ' is-retail' if grp.retail }}">
+    <strong>{{ s.name }}</strong>
+    <div class="k">
+      <span class="mono" id="{{ kid }}">{{ s.gvlk }}</span>
+      {% if grp.kind == 'office' %}
+      <pre hidden id="{{ kid }}-cmd">cscript OSPP.VBS /inpkey:{{ s.gvlk }}
+cscript OSPP.VBS /sethst:{{ host }} /setprt:{{ port }}
+cscript OSPP.VBS /act</pre>
+      {% else %}
+      <pre hidden id="{{ kid }}-cmd">slmgr /ipk {{ s.gvlk }}
+slmgr /skms {{ hp }}
+slmgr /ato</pre>
+      {% endif %}
+      <button type="button" class="btn btn-sm" data-copy="#{{ kid }}" title="{{ t('Copy the key') }}">{{ t('Key') }}</button>
+      {% if not grp.retail %}
+      <button type="button" class="btn btn-sm" data-copy="#{{ kid }}-cmd" title="{{ t('Copy the commands to install the key and activate') }}">{{ t('Command') }}</button>
+      {% if s.id %}<a class="btn btn-sm" href="{{ url_for('main.activation', tab=grp.kind, sku=s.id) }}" title="{{ t('Script for this edition') }}">{{ t('Script') }}</a>
+      {% else %}<a class="btn btn-sm" href="{{ url_for('main.activation', tab='auto') }}" title="{{ t('The universal script knows this edition') }}">{{ t('Script') }}</a>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  </div>
+</section>
+{% endmacro %}
 {% block content %}
 <header class="page-head">
   <div class="titles">
-    <h1>{{ t('Products & keys') }}</h1>
-    <p style="max-width:75ch">{{ t('All products this server can activate, with the public volume key (GVLK) published by Microsoft.') }}</p>
+    <h1>{{ t('Key library') }}</h1>
+    <p style="max-width:75ch">{{ t('Public KMS client keys (GVLK) from Microsoft. Copy a key, the full command, or download a ready script.') }}</p>
   </div>
+  <a class="btn btn-primary" href="{{ url_for('main.activation_download', kind='auto-ps1', **auto_query) }}">{{ icon('download') }}{{ t('Download universal client script') }}</a>
 </header>
-<form class="row" method="get" role="search">
-  <label class="search">{{ icon('search') }}<span class="sr">{{ t('Search products') }}</span><input type="search" name="q" value="{{ q }}" placeholder="{{ t('Search product, for example Server 2025') }}"></label>
+
+<form class="row" method="get" action="{{ url_for('main.products') }}" role="search">
+  <div class="segmented" role="tablist" aria-label="{{ t('Category') }}">
+    {% for key, label in [('windows', 'Windows'), ('server', 'Windows Server'), ('office', 'Office')] %}
+    <a role="tab" aria-selected="{{ 'true' if cat == key else 'false' }}" class="{{ 'is-on' if cat == key }}" href="{{ url_for('main.products', cat=key, q=q or None) }}">{{ t(label) }}{% if q %} {{ counts[key] }}{% endif %}</a>
+    {% endfor %}
+  </div>
+  <input type="hidden" name="cat" value="{{ cat }}">
+  <label class="search">{{ icon('search') }}<span class="sr">{{ t('Search products') }}</span><input type="search" name="q" value="{{ q }}" placeholder="{{ t('Search, for example 11 Pro or 2025 Datacenter') }}"></label>
 </form>
-{% for grp in groups %}
-<section class="card" style="gap:10px">
-  <div class="card-head"><h2>{{ grp.name }}</h2><span class="badge b-neutral">{{ 'Office' if grp.kind == 'office' else 'Windows' }}</span>{% if grp.retail %}<span class="badge b-pending">{{ t('Retail keys, cannot use KMS') }}</span>{% endif %}{% if 'Server' in grp.name and not grp.retail %}<a class="btn btn-sm" href="{{ url_for('main.activation', tab='eval') }}">{{ t('Convert an Evaluation install') }}</a>{% endif %}</div>
-  <div class="table-wrap"><table style="min-width:620px">
-    <thead><tr><th>{{ t('Product') }}</th><th>GVLK</th><th><span class="sr">{{ t('Actions') }}</span></th></tr></thead>
-    <tbody>{% for s in grp.skus %}
-      <tr><td class="strong">{{ s.name }}</td><td class="mono" id="k-{{ s.id }}">{{ s.gvlk }}</td>
-        <td class="actions"><button type="button" class="btn btn-sm" data-copy="#k-{{ s.id }}">{{ t('Copy') }}</button>
-        {% if not grp.retail %}<a class="btn btn-sm" href="{{ url_for('main.activation', tab=grp.kind, sku=s.id) }}">{{ t('Script') }}</a>{% endif %}</td></tr>
-    {% endfor %}</tbody>
-  </table></div>
+
+{% set current = groups|rejectattr('legacy')|list %}
+{% set older = groups|selectattr('legacy')|list %}
+{% if current %}
+<div class="keylib">{% for grp in current %}{{ keycard(grp) }}{% endfor %}</div>
+{% endif %}
+{% if older %}
+<details class="legacy"{% if q or not current %} open{% endif %}>
+  <summary>{{ t('Older versions ({n})', n=older|length) }}</summary>
+  <div class="keylib">{% for grp in older %}{{ keycard(grp) }}{% endfor %}</div>
+</details>
+{% endif %}
+{% if not groups %}<div class="card empty">{{ t('No products found.') }}</div>{% endif %}
+
+{% if not q %}
+<section class="card" id="universal">
+  <div class="card-head"><h2>{{ t('Universal client script') }}</h2><span class="badge b-neutral">activate-any.ps1</span></div>
+  <p class="muted" style="margin:0;max-width:85ch">{{ t('One script for every Windows PC and server. It reads the edition and build, picks the matching GVLK from this library, points the machine at this server and activates. Volume license Office is activated too. Safe to push through GPO, Intune or PDQ: machines that are already activated by this server are skipped.') }}</p>
+  <form class="toggles" method="get" action="{{ url_for('main.products') }}#universal">
+    <input type="hidden" name="cat" value="{{ cat }}"><input type="hidden" name="auto" value="1">
+    <label class="check"><input type="checkbox" name="office" value="1" data-autosubmit{% if auto_opts.office %} checked{% endif %}>{{ t('Include Office') }}</label>
+    <label class="check"><input type="checkbox" name="skip" value="1" data-autosubmit{% if auto_opts.skip %} checked{% endif %}>{{ t('Skip machines that are already activated') }}</label>
+    <label class="check"><input type="checkbox" name="dns" value="1" data-autosubmit{% if auto_opts.discovery %} checked{% endif %}>{{ t('Use DNS discovery instead of a fixed server') }}</label>
+    <noscript><button class="btn btn-sm" type="submit">{{ t('Show') }}</button></noscript>
+  </form>
+  <div class="code">
+    <div class="code-head">
+      <span class="fname">activate-any.ps1</span>
+      <button type="button" class="btn btn-sm btn-ghost-dark" data-copy="#auto-code">{{ t('Copy') }}</button>
+      <a class="btn btn-sm btn-primary" href="{{ url_for('main.activation_download', kind='auto-ps1', **auto_query) }}">{{ icon('download') }}{{ t('Download') }}</a>
+    </div>
+    <pre id="auto-code" style="max-height:360px">{{ auto_code }}</pre>
+  </div>
+  <p class="muted small" style="margin:0">{{ t('Exit code 0 = activated or already fine, 1 = activation failed, 2 = this edition cannot use KMS (Home, Evaluation). The log is in {path}.', path='C:\\ProgramData\\KMSConsole\\activation.log') }}</p>
 </section>
-{% else %}
-<div class="card empty">{{ t('No products found.') }}</div>
-{% endfor %}
+{% endif %}
 {% endblock %}

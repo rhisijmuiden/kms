@@ -8,7 +8,7 @@ from flask.sessions import SecureCookieSessionInterface
 from markupsafe import escape
 from flask_wtf.csrf import CSRFProtect
 
-from . import config, i18n, network, store
+from . import config, health, i18n, network, store
 
 csrf = CSRFProtect()
 
@@ -78,6 +78,7 @@ def create_app(start_scheduler=True, testing=False):
             "update_info": store.get("update.last_result") or {},
             "now": time.time(),
             "pykms_version": _pykms_version(),
+            "health_problems": health.problems(),
         }
 
     @app.template_filter("ago")
@@ -99,6 +100,10 @@ def create_app(start_scheduler=True, testing=False):
     @app.template_filter("datetime")
     def _dt(ts):
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts))) if ts else "-"
+
+    @app.template_filter("shortdate")
+    def _shortdate(ts):
+        return time.strftime("%d-%m", time.localtime(float(ts))) if ts else "-"
 
     @app.template_filter("filesize")
     def _size(n):

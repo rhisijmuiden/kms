@@ -9,8 +9,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ app_version }}">
 </head>
 <body>
-{% set nav_main = [('dashboard', 'Dashboard', url_for('main.dashboard')), ('clients', 'Clients', url_for('main.clients')), ('activation', 'Activation guide', url_for('main.activation')), ('products', 'Products & keys', url_for('main.products'))] %}
-{% set nav_system = [('server', 'KMS server', url_for('main.server')), ('network', 'Network & access', url_for('main.network')), ('mail', 'Mail server', url_for('main.mail')), ('backups', 'Backups', url_for('main.backups')), ('users', 'Users', url_for('main.users'))] %}
+{% set nav_main = [('dashboard', 'Dashboard', url_for('main.dashboard')), ('activations', 'Activations', url_for('main.activations')), ('clients', 'Clients', url_for('main.clients')), ('activation', 'Activation guide', url_for('main.activation')), ('products', 'Key library', url_for('main.products'))] %}
+{% set nav_system = [('health', 'Health & alerts', url_for('main.health_page')), ('server', 'KMS server', url_for('main.server')), ('network', 'Network & access', url_for('main.network')), ('mail', 'Mail server', url_for('main.mail')), ('backups', 'Backups', url_for('main.backups')), ('users', 'Users', url_for('main.users'))] %}
 <div class="shell">
   <nav class="side" aria-label="{{ t('Main menu') }}">
     <div class="side-top">
@@ -29,7 +29,7 @@
     <div class="nav-group">
       <span class="nav-label">{{ t('System') }}</span>
       {% for id, label, href in nav_system %}
-      <a class="nav-item{% if active == id %} is-active{% endif %}" href="{{ href }}"{% if active == id %} aria-current="page"{% endif %}>{{ icon(id) }}<span>{{ t(label) }}</span></a>
+      <a class="nav-item{% if active == id %} is-active{% endif %}" href="{{ href }}"{% if active == id %} aria-current="page"{% endif %}>{{ icon(id) }}<span>{{ t(label) }}</span>{% if id == 'health' and health_problems %}<span class="nav-count" title="{{ t('{n} checks need attention', n=health_problems) }}">{{ health_problems }}</span>{% endif %}</a>
       {% endfor %}
     </div>
     <div class="side-foot">

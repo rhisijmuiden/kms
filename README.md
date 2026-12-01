@@ -126,6 +126,24 @@ _vlmcs._tcp.lan. 3600 IN SRV 0 0 1688 kms.lan.
 
 Never expose port 1688 to the internet.
 
+### One script for every PC: activate-any.ps1
+
+**Key library › Universal client script** (or the *Universal* tab in the Activation guide) gives one PowerShell
+script for Windows 10/11, LTSC/IoT LTSC and Windows Server 2016-2025. It reads the edition and build, installs the
+matching GVLK, points the machine at this server (or at DNS discovery) and activates; volume license Office is
+activated too. Machines that are already activated by this server are skipped, so it can run as a GPO startup script
+or an Intune / PDQ script. Exit codes: 0 = activated or fine, 1 = failed, 2 = edition cannot use KMS (Home, Evaluation).
+Log: `C:\ProgramData\KMSConsole\activation.log`.
+
+### Activations and health
+
+* **Activations** shows who renews on time, who is overdue (no renewal for 14 days) and who is at risk of losing
+  activation (120 days; a KMS activation expires after 180). Every request is recorded for 90 days for the chart.
+* **Health & alerts** checks every 5 minutes: KMS port, the `_vlmcs._tcp` SRV record, backup age, the remote backup
+  location, client renewals, disk space, the Caddy certificate and updates. A failing check mails once through your
+  own SMTP server (after 2 failed runs), repeats daily while it lasts, and mails again when it is solved. An optional
+  weekly summary goes out on Monday 08:00.
+
 ## How it is built
 
 | Path | |

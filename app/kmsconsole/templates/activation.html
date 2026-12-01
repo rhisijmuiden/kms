@@ -18,7 +18,7 @@
 <section class="card">
   <form class="row" method="get" action="{{ url_for('main.activation') }}">
     <div class="segmented" role="tablist" aria-label="{{ t('Script type') }}">
-      {% for key, label in [('windows', 'Windows'), ('eval', 'Server Evaluation to full'), ('office', 'Office'), ('odt', 'Install Office'), ('gpo', 'GPO / registry'), ('dns', 'DNS (auto discovery)')] %}
+      {% for key, label in [('auto', 'Universal'), ('windows', 'Windows'), ('eval', 'Server Evaluation to full'), ('office', 'Office'), ('odt', 'Install Office'), ('gpo', 'GPO / registry'), ('dns', 'DNS (auto discovery)')] %}
       <a role="tab" aria-selected="{{ 'true' if tab == key else 'false' }}" class="{{ 'is-on' if tab == key }}" href="{{ url_for('main.activation', tab=key, fmt=fmt) }}">{{ t(label) }}</a>
       {% endfor %}
     </div>
@@ -43,7 +43,15 @@
       <input type="hidden" name="fmt" value="{{ fmt }}">
     </label>
     {% endif %}
-    {% if tab not in ('dns', 'odt') %}
+    {% if tab == 'auto' %}
+    <span class="toggles" style="margin-left:auto">
+      <input type="hidden" name="auto" value="1">
+      <label class="check"><input type="checkbox" name="office" value="1" data-autosubmit{% if auto_opts.office %} checked{% endif %}>{{ t('Include Office') }}</label>
+      <label class="check"><input type="checkbox" name="skip" value="1" data-autosubmit{% if auto_opts.skip %} checked{% endif %}>{{ t('Skip machines that are already activated') }}</label>
+      <label class="check"><input type="checkbox" name="dns" value="1" data-autosubmit{% if auto_opts.discovery %} checked{% endif %}>{{ t('Use DNS discovery instead of a fixed server') }}</label>
+    </span>
+    {% endif %}
+    {% if tab not in ('dns', 'odt', 'auto') %}
     <div class="segmented" role="group" aria-label="{{ t('Format') }}">
       <a class="{{ 'is-on' if fmt != 'ps1' }}" href="{{ url_for('main.activation', tab=tab, sku=sku_id, target=target, fmt='cmd') }}">{{ '.cmd' if tab != 'gpo' else '.reg' }}</a>
       <a class="{{ 'is-on' if fmt == 'ps1' }}" href="{{ url_for('main.activation', tab=tab, sku=sku_id, target=target, fmt='ps1') }}">{{ 'PowerShell' if tab != 'gpo' else 'GPO (PowerShell)' }}</a>
@@ -105,7 +113,8 @@
   {% endif %}
 
   <p class="muted small">
-    {% if tab == 'windows' %}{{ t('Run this file as administrator. It installs the key, sets the KMS server and activates.') }}
+    {% if tab == 'auto' %}{{ t('One script for every Windows PC and server. It reads the edition and build, picks the matching GVLK from this library, points the machine at this server and activates. Volume license Office is activated too. Safe to push through GPO, Intune or PDQ: machines that are already activated by this server are skipped.') }}
+    {% elif tab == 'windows' %}{{ t('Run this file as administrator. It installs the key, sets the KMS server and activates.') }}
     {% elif tab == 'eval' %}{{ t('One script for an Evaluation install of {versions}. It detects the edition and version, converts it to the full volume license edition with DISM, restarts once and then activates against this KMS server by itself.', versions=server_versions|join(', ')) }}
     {% elif tab == 'office' %}{{ t('Works for Office 2010 to LTSC 2024 volume license editions. The script finds OSPP.VBS by itself, then sets the server and activates.') }}
     {% elif tab == 'odt' %}{{ t('Installs a volume license edition of Office with the Office Deployment Tool (ODT), straight from the Microsoft CDN. The script uses the public KMS client key (GVLK), points Office to this server and activates. No ISO or MSI needed.') }}
@@ -131,7 +140,7 @@
       <span class="fname">{{ filename }}</span>
       {% endif %}
       <button type="button" class="btn btn-sm btn-ghost-dark" data-copy="#script-code">{{ t('Copy') }}</button>
-      <a class="btn btn-sm btn-primary" href="{{ url_for('main.activation_download', kind=kind, sku=sku_id, target=target, **odt_query) }}">{{ icon('download') }}{{ t('Download') }}</a>
+      <a class="btn btn-sm btn-primary" href="{{ url_for('main.activation_download', kind=kind, sku=sku_id, target=target, **(odt_query or auto_query)) }}">{{ icon('download') }}{{ t('Download') }}</a>
     </div>
     <pre id="script-code">{{ code }}</pre>
   </div>

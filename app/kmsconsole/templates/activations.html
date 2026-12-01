@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('Activations') }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="titles">
+    <h1>{{ t('Activations') }}</h1>
+    <p style="max-width:75ch">{{ t('Which machines renew their license on time. Windows and Office renew every 7 days and lose activation after 180 days without contact.') }}</p>
+  </div>
+  <div class="segmented" role="group" aria-label="{{ t('Period') }}">
+    {% for d in (7, 30, 90) %}<a class="{{ 'is-on' if days == d }}" href="{{ url_for('main.activations', days=d) }}"{% if days == d %} aria-current="true"{% endif %}>{{ t('{n} days', n=d) }}</a>{% endfor %}
+  </div>
+  <a class="btn" href="{{ url_for('main.clients_csv') }}">{{ icon('download') }}{{ t('Export CSV') }}</a>
+</header>
+
+<section class="grid g4" aria-label="{{ t('Statistics') }}">
+  <div class="stat s-ok"><span class="label">{{ t('Renewing on time') }}</span><span class="value">{{ ov.counts.on_time }}</span><span class="sub">{{ t('Seen in the last {n} days', n=overdue_days) }}</span></div>
+  <div class="stat s-warn"><span class="label">{{ t('Overdue') }}</span><span class="value">{{ ov.counts.overdue }}</span><span class="sub">{{ t('No renewal for {a} to {b} days', a=overdue_days, b=risk_days) }}</span></div>
+  <div class="stat s-err"><span class="label">{{ t('At risk') }}</span><span class="value">{{ ov.counts.risk }}</span><span class="sub">{{ t('Over {n} days, activation expires soon', n=risk_days) }}</span></div>
+  <div class="stat"><span class="label">{{ t('Activations in 30 days') }}</span><span class="value">{{ ov.month_activations }}</span><span class="sub">{{ t('{n} first-time activations', n=ov.month_first) }}</span></div>
+</section>
+
+<div class="grid g3">
+  <section class="card span2 chart">
+    <div class="card-head"><h2>{{ t('Requests per day') }}</h2>
+      <div class="legend"><span><i style="background:var(--lagoon)"></i>{{ t('Renewals') }}</span><span><i style="background:var(--amber)"></i>{{ t('First activations') }}</span><span><i style="background:var(--err)"></i>{{ t('Failed') }}</span></div>
+    </div>
+    {% if ov.has_history %}
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ t('Requests per day over the last {n} days', n=days) }}">
+      {% for tk in chart.ticks %}<line class="grid-line" x1="{{ chart.x0 }}" x2="{{ chart.x1 }}" y1="{{ tk.y }}" y2="{{ tk.y }}"/><text x="{{ chart.x0 - 8 }}" y="{{ tk.y + 4 }}" text-anchor="end">{{ tk.v }}</text>{% endfor %}
+      {% for b in chart.bars %}<rect class="k-{{ b.kind }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="2"><title>{{ b.title }}</title></rect>{% endfor %}
+      {% for l in chart.labels %}<text x="{{ l.x }}" y="{{ chart.height - 8 }}" text-anchor="middle">{{ l.day|shortdate }}</text>{% endfor %}
+    </svg>
+    {% else %}
+    <div class="empty">{{ t('No history yet. From now on every activation and renewal is recorded, so the chart fills up over the coming days.') }}</div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>{{ t('By product') }}</h2>
+    {% if ov.products %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>{{ t('Product') }}</th><th class="num">{{ t('Clients') }}</th><th>{{ t('Health') }}</th></tr></thead>
+      <tbody>{% for p in ov.products %}
+        <tr><td>{{ p.name }}</td><td class="num">{{ p.total }}</td>
+          <td><div class="hbar" title="{{ t('{a} on time, {b} overdue, {c} at risk', a=p.on_time, b=p.overdue, c=p.risk) }}"><span style="width:{{ p.on_time / p.total * 100 }}%;background:var(--lagoon)"></span><span style="width:{{ p.overdue / p.total * 100 }}%;background:var(--amber)"></span><span style="width:{{ p.risk / p.total * 100 }}%;background:var(--err)"></span></div></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}
+    <div class="empty">{{ t('No clients yet.') }}</div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="table-card">
+  <div class="card-head" style="padding:16px 18px 6px">
+    <h2>{{ t('Needs attention') }}</h2>
+    {% if ov.attention %}<span class="badge b-pending">{{ t('{n} machines', n=ov.attention|length) }}</span>{% else %}<span class="badge b-ok">{{ t('Everything renews on time') }}</span>{% endif %}
+    <form method="post" action="{{ url_for('main.activations_weekly') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-sm" type="submit"{% if not mail_on and not weekly %} disabled title="{{ t('Set up the mail server first') }}"{% endif %}>{{ t('Stop the weekly mail') if weekly else t('Mail me this list weekly') }}</button></form>
+  </div>
+  {% if ov.attention %}
+  <table style="min-width:860px">
+    <thead><tr><th>{{ t('Machine') }}</th><th>{{ t('Product') }}</th><th>{{ t('Last renewal') }}</th><th>{{ t('License left') }}</th><th>{{ t('Status') }}</th><th><span class="sr">{{ t('Actions') }}</span></th></tr></thead>
+    <tbody>{% for r in ov.attention %}
+      <tr>
+        <td class="strong">{{ r.machineName }}<span class="sub mono">{{ r.machineIp or '' }}</span></td>
+        <td>{{ r.skuId }}</td>
+        <td class="muted" title="{{ r.lastRequestTime|datetime }}">{{ r.lastRequestTime|ago }}</td>
+        <td>{{ t('{n} days', n=r.left) }}</td>
+        <td>{% if r.health == 'risk' %}<span class="badge b-attention b-dot">{{ t('At risk') }}</span>{% elif r.health == 'overdue' %}<span class="badge b-pending b-dot">{{ t('Overdue') }}</span>{% else %}<span class="badge b-attention b-dot">{{ t(r.licenseStatus) }}</span>{% endif %}</td>
+        <td class="actions"><form method="post" action="{{ url_for('main.activations_ignore') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="days" value="{{ days }}"><button class="btn btn-sm" type="submit" aria-label="{{ t('Ignore') }} {{ r.machineName }}">{{ t('Ignore') }}</button></form></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}
+  <div class="empty">{{ t('No machine is late with its renewal.') }}</div>
+  {% endif %}
+</section>
+<div class="row muted small">
+  <span style="margin-right:auto">{{ t('Overdue after {a} days and at risk after {b} days. Change this under Health & alerts.', a=overdue_days, b=risk_days) }} <a href="{{ url_for('main.health_page') }}">{{ t('Health & alerts') }}</a></span>
+  {% if ov.ignored %}<form method="post" action="{{ url_for('main.activations_ignore') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="key" value="__reset__"><button class="btn btn-sm" type="submit">{{ t('Show {n} ignored machines again', n=ov.ignored) }}</button></form>{% endif %}
+</div>
+{% endblock %}

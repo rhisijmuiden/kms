@@ -131,3 +131,54 @@ def test_odt_keys_match_catalog():
     for extras in odt.EXTRAS.values():
         for _, _, key in extras.values():
             assert scripts._KEY_RE.match(key)
+
+
+def test_auto_ps1_has_all_keys_and_server():
+    out = scripts.generate("auto-ps1", host="10.10.4.113", port=1688)
+    assert 'Professional = "W269N-WFGWX-YVC9B-4J6C9-T83GX"' in out
+    assert '26100 = "KBN8V-HFGQ4-MGXVD-347P6-PDQGT"' in out  # IoT Enterprise LTSC 2024
+    assert 'ServerTurbine = "XGN3F-F394H-FD2MY-PP6FD-8MCRC"' in out
+    assert '$Kms       = "10.10.4.113:1688"' in out
+    assert "$UseDns    = $false" in out and "$DoOffice  = $true" in out and "$SkipDone  = $true" in out
+    assert "__" not in out.replace("__HP__", "")
+    assert "\r\n" in out
+
+
+def test_auto_ps1_options():
+    out = scripts.generate("auto-ps1", host="kms.lan", port=1688, auto={"office": False, "skip": False, "discovery": True})
+    assert "$UseDns    = $true" in out and "$DoOffice  = $false" in out and "$SkipDone  = $false" in out
+
+
+def test_auto_ps1_keys_are_valid():
+    for table in (scripts.CLIENT_GVLK, *scripts.LTSC_GVLK.values(), *scripts.SERVER_GVLK_EXTRA.values()):
+        for key in table.values():
+            assert scripts.safe_key(key) == key
+
+
+def test_auto_keys_known_to_catalog():
+    from kmsconsole import kms
+    gvlks = {s["gvlk"] for grp in kms.catalog() for s in grp["skus"]}
+    if not gvlks:
+        pytest.skip("py-kms catalog not available")
+    keys = set(scripts.CLIENT_GVLK.values()) | {k for rel in scripts.LTSC_GVLK.values() for k in rel.values()}
+    keys |= {k for extra in scripts.SERVER_GVLK_EXTRA.values() for k in extra.values()}
+    # Released after py-kms 1.0.3 (from Microsoft's current KMS client key list)
+    newer = {scripts.LTSC_GVLK["IoTEnterpriseS"][19044], scripts.LTSC_GVLK["IoTEnterpriseS"][26100],
+             scripts.SERVER_GVLK_EXTRA[20348]["ServerTurbine"], scripts.SERVER_GVLK_EXTRA[26100]["ServerTurbine"]}
+    missing = keys - gvlks - newer
+    assert not missing, f"not in py-kms KmsDataBase.xml: {missing}"
+
+
+@pytest.mark.parametrize("kind", [k for k in scripts.TYPES if k.endswith("-ps1") or k == "gpo"])
+def test_powershell_parses(kind, tmp_path):
+    import shutil
+    import subprocess
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not installed")
+    f = tmp_path / "s.ps1"
+    f.write_text(scripts.generate(kind, host="kms.lan", port=1688, key="W269N-WFGWX-YVC9B-4J6C9-T83GX"))
+    cmd = (f"$e=$null; [System.Management.Automation.Language.Parser]::ParseFile('{f}',[ref]$null,[ref]$e) | Out-Null;"
+           " if ($e) { $e | ForEach-Object { $_.ToString() }; exit 1 }; exit 0")
+    r = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr

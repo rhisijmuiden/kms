@@ -39,6 +39,17 @@
   <div class="stat"><span class="label">{{ t('Seen today') }}</span><span class="value">{{ stats.seen_today }}</span><span class="sub">{% if stats.attention %}{{ t('{n} need attention', n=stats.attention) }}{% else %}{{ t('Everything looks fine') }}{% endif %}</span></div>
 </section>
 
+<section class="grid g4" aria-label="{{ t('Renewals and health') }}">
+  <a class="health" href="{{ url_for('main.activations') }}"><span class="mark mark-ok">{{ icon('check') }}</span><div><strong>{{ t('{n} renewing on time', n=renew.on_time) }}</strong><span>{{ t('Activations') }}</span></div></a>
+  <a class="health" href="{{ url_for('main.activations') }}"><span class="mark {{ 'mark-warn' if renew.overdue else 'mark-ok' }}">{{ icon('activations') }}</span><div><strong>{{ t('{n} overdue', n=renew.overdue) }}</strong><span>{{ t('No renewal for more than {n} days', n=overdue_days) }}</span></div></a>
+  <a class="health" href="{{ url_for('main.activations') }}"><span class="mark {{ 'mark-err' if renew.risk else 'mark-ok' }}">{{ icon('alert') }}</span><div><strong>{{ t('{n} at risk', n=renew.risk) }}</strong><span>{{ t('Activation expires soon') }}</span></div></a>
+  <a class="health" href="{{ url_for('main.health_page') }}">
+    {% if checks_bad %}<span class="mark mark-err">{{ icon('health') }}</span><div><strong>{{ t('{n} checks need attention', n=checks_bad|length) }}</strong><span>{{ t(checks_bad[0].title, port=port) }}</span></div>
+    {% elif checks_run %}<span class="mark mark-ok">{{ icon('health') }}</span><div><strong>{{ t('All checks pass') }}</strong><span>{{ t('Health & alerts') }}</span></div>
+    {% else %}<span class="mark mark-info">{{ icon('health') }}</span><div><strong>{{ t('Health & alerts') }}</strong><span>{{ t('Checks start in a few minutes') }}</span></div>{% endif %}
+  </a>
+</section>
+
 <div class="grid g3">
   <section class="card span2">
     <div class="card-head"><h2>{{ t('Recent activations') }}</h2><a href="{{ url_for('main.clients') }}" style="font-weight:600;font-size:14px">{{ t('View all clients') }}</a></div>
