@@ -474,6 +474,10 @@ def safe_key(key):
     return key
 
 
+def hostport(host, port):
+    return _hostport(safe_host(host), int(port))
+
+
 def _hostport(host, port):
     # IPv6 literals need brackets for slmgr host:port
     if ":" in host and not host.startswith("["):

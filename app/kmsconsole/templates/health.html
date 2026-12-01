@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('Health & alerts') }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="titles">
+    <h1>{{ t('Health & alerts') }}</h1>
+    <p style="max-width:75ch">{{ t('Checks run every {n} minutes. When a check fails you get a mail through your own mail server, and a second mail when it recovers.', n=s.interval) }}</p>
+  </div>
+  {% if problems %}<span class="pill pill-err"><i></i>{{ t('{n} checks need attention', n=problems) }}</span>{% else %}<span class="pill pill-ok"><i></i>{{ t('All checks pass') }}</span>{% endif %}
+  <form method="post" action="{{ url_for('main.health_run') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn" type="submit">{{ icon('update') }}{{ t('Run all checks now') }}</button></form>
+</header>
+
+{% if not mail.enabled or not mail.host %}
+<div class="callout callout-info">{{ t('Mail is off, so alerts are only shown here.') }} <a href="{{ url_for('main.mail') }}">{{ t('Set up the mail server') }} →</a></div>
+{% endif %}
+
+<form method="post" action="{{ url_for('main.health_page') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<div class="grid g3">
+  <section class="card span2">
+    <div class="card-head"><h2>{{ t('Checks') }}</h2><span class="muted small">{{ t('Last run') }} {{ last_run|ago }}</span></div>
+    <div class="checks">
+      {% for r in results %}
+      <div class="chk">
+        {% if r.status == 'ok' %}<span class="mark mark-ok">{{ icon('check') }}</span>
+        {% elif r.status == 'off' %}<span class="mark mark-off">{{ icon('off') }}</span>
+        {% elif r.status == 'warn' %}<span class="mark mark-warn">{{ icon('alert') }}</span>
+        {% else %}<span class="mark mark-err">{{ icon('alert') }}</span>{% endif %}
+        <div class="body">
+          <strong>{{ t(r.title, port=port) }}</strong>
+          <span>{{ t(r.detail, **r.params) }}</span>
+          {% if r.status in ('warn', 'err') %}<span class="small">{{ t('Since') }} {{ r.since|datetime }}</span>{% endif %}
+        </div>
+        <label class="check"><input type="checkbox" name="mail_{{ r.id }}"{% if mail_on[r.id] %} checked{% endif %}>{{ t('Mail') }}</label>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="grid" style="align-content:start">
+    <section class="card">
+      <h2>{{ t('Alert settings') }}</h2>
+      <div class="form-grid">
+        <label class="f w2">{{ t('Check every (minutes)') }}<input type="number" name="interval" min="1" max="60" value="{{ s.interval }}"></label>
+        <label class="f w2">{{ t('Alert after failed runs') }}<input type="number" name="alert_after" min="1" max="20" value="{{ s.alert_after }}"></label>
+        <label class="f w2">{{ t('Client overdue after (days)') }}<input type="number" name="overdue_days" min="8" max="170" value="{{ s.overdue_days }}"></label>
+        <label class="f w2">{{ t('Client at risk after (days)') }}<input type="number" name="risk_days" min="9" max="179" value="{{ s.risk_days }}"></label>
+        <label class="f w2">{{ t('Backup too old after (days)') }}<input type="number" name="backup_max_days" min="1" max="60" value="{{ s.backup_max_days }}"></label>
+        <label class="f w2">{{ t('Disk warning at (%)') }}<input type="number" name="disk_pct" min="50" max="99" value="{{ s.disk_pct }}"></label>
+        <label class="f w4">{{ t('Repeat an open alert every (hours, 0 = never)') }}<input type="number" name="repeat_hours" min="0" max="168" value="{{ s.repeat_hours }}"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="mail_recovery"{% if s.mail_recovery %} checked{% endif %}>{{ t('Mail when a problem is solved') }}</label>
+      <label class="check"><input type="checkbox" name="weekly_summary"{% if s.weekly_summary %} checked{% endif %}>{{ t('Weekly summary on Monday 08:00') }}</label>
+
+      <h3 style="font-size:14px;margin:6px 0 0">{{ t('Other notifications') }}</h3>
+      <label class="check"><input type="checkbox" name="notify_backup_fail" {% if mail.notify_backup_fail %}checked{% endif %}>{{ t('Failed backups') }}</label>
+      <label class="check"><input type="checkbox" name="notify_backup_ok" {% if mail.notify_backup_ok %}checked{% endif %}>{{ t('Successful backups') }}</label>
+      <label class="check"><input type="checkbox" name="notify_update" {% if mail.notify_update %}checked{% endif %}>{{ t('New versions of KMS Console') }}</label>
+      <label class="check"><input type="checkbox" name="notify_blocked" {% if mail.notify_blocked %}checked{% endif %}>{{ t('Repeated blocked activation attempts') }}</label>
+
+      <p class="muted small" style="margin:0">{% if mail.enabled and mail.host %}{{ t('Sent to {to} via {host}.', to=mail.recipients or '-', host=mail.host ~ ':' ~ mail.port) }}{% else %}{{ t('Mail is off.') }}{% endif %} <a href="{{ url_for('main.mail') }}">{{ t('Mail server settings') }}</a></p>
+      <div class="row">
+        <button class="btn" type="submit" name="action" value="test"{% if not mail.enabled or not mail.host %} disabled{% endif %}>{{ t('Save and send test alert') }}</button>
+        <button class="btn btn-primary" type="submit" name="action" value="save">{{ t('Save') }}</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>{{ t('Recent alerts') }}</h2>
+      {% if alerts %}
+      <div class="checks">
+        {% for a in alerts %}<div class="chk" style="flex-direction:column;gap:4px;padding:10px 0">
+          <span class="row small" style="gap:8px">{% if a.kind == 'opened' %}<span class="badge b-attention">{{ t('Opened') }}</span>{% else %}<span class="badge b-ok">{{ t('Solved') }}</span>{% endif %}<span class="muted">{{ a.ts|datetime }}</span></span>
+          <span class="small" style="overflow-wrap:anywhere">{{ a.message }}</span>
+        </div>{% endfor %}
+      </div>
+      {% else %}
+      <div class="empty">{{ t('No alerts yet.') }}</div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+</form>
+{% endblock %}

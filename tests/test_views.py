@@ -5,7 +5,8 @@ from pathlib import Path
 PAGES = ["/", "/clients", "/clients?f=office&q=pc", "/activation", "/activation?tab=office&fmt=ps1", "/activation?tab=gpo",
          "/activation?tab=gpo&fmt=ps1", "/activation?tab=dns", "/activation?tab=eval",
          "/activation?tab=eval&fmt=cmd&target=ServerDatacenter", "/activation?tab=odt",
-         "/activation?tab=odt&fmt=xml&set=1&edition=ProPlus2019Volume&app=Word&visio=1", "/products", "/server", "/mail", "/backups", "/users"]
+         "/activation?tab=odt&fmt=xml&set=1&edition=ProPlus2019Volume&app=Word&visio=1", "/products", "/products?cat=server", "/products?cat=office&q=2024", "/products?cat=windows&auto=1&dns=1",
+         "/activation?tab=auto", "/activation?tab=auto&auto=1&office=1", "/activations", "/activations?days=90", "/health", "/server", "/mail", "/backups", "/users"]
 
 
 def test_pages_render(client):
@@ -63,6 +64,10 @@ def test_dutch_translation_complete():
         for key in re.findall(r"\bt\('((?:[^'\\]|\\.)+)'", tpl.read_text()):
             if key not in nl:
                 missing.add(key)
+    health = (root / "health.py").read_text()
+    for key in re.findall(r'_r\("\w+"(?: if [^,]+)?, "((?:[^"\\]|\\.)+)"', health) + re.findall(r'^    "\w+": \("([^"]+)"', health, re.M):
+        if key not in nl:
+            missing.add(key)
     views = (root / "views.py").read_text()
     for key in re.findall(r'_t\("((?:[^"\\]|\\.)+)"', views):
         if key not in nl:

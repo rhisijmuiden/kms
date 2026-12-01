@@ -10,7 +10,7 @@ from flask import (Blueprint, Response, abort, flash, g, jsonify, make_response,
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-from . import backup, config, i18n, kms, mailer, network, odt, remote, scheduler, scripts, store, system
+from . import activity, backup, config, health, i18n, kms, mailer, network, odt, remote, scheduler, scripts, store, system
 from .netrender import NetError
 
 bp = Blueprint("main", __name__)
@@ -169,7 +169,14 @@ def set_lang(code):
 @login_required
 def dashboard():
     rows = kms.clients()
-    return render_template("dashboard.html", active="dashboard", stats=kms.stats(rows), recent=rows[:6],
+    renew = {"on_time": 0, "overdue": 0, "risk": 0}
+    lim = activity.limits()
+    for r in rows:
+        renew[activity.classify(r, lim=lim)[0]] += 1
+    results = store.get("health.results") or []
+    return render_template("dashboard.html", active="dashboard", stats=kms.stats(rows), recent=rows[:6], renew=renew,
+                           checks_bad=[r for r in results if r.get("status") in ("warn", "err")], checks_run=bool(results),
+                           overdue_days=store.get("health.overdue_days"),
                            host=kms.public_host(), port=store.get("kms.port"), alive=kms.server_alive(),
                            last_backup=store.get("backup.last") or {}, mail=store.section("mail"),
                            backup_settings=store.section("backup"), events=store.events(8), onboarding=_onboarding())
@@ -275,6 +282,22 @@ def _odt_query(opts):
     return q
 
 
+def _auto_options():
+    """Options of the universal client script (Key library card and Activation guide tab)."""
+    a = request.args
+    if "auto" not in a:
+        return {"office": True, "skip": True, "discovery": False}
+    return {"office": a.get("office") == "1", "skip": a.get("skip") == "1", "discovery": a.get("dns") == "1"}
+
+
+def _auto_query(opts):
+    q = {"auto": "1"}
+    for k, name in (("office", "office"), ("skip", "skip"), ("discovery", "dns")):
+        if opts[k]:
+            q[name] = "1"
+    return q
+
+
 def _script_args(kind, sku_id):
     sku = kms.find_sku(sku_id) if sku_id and not kind.startswith("eval-") else None
     domain = _dns_domain()
@@ -287,6 +310,7 @@ def _script_args(kind, sku_id):
         "domain": domain,
         "target": _eval_target(),
         "odt": _odt_options() if kind.startswith("odt-") else None,
+        "auto": _auto_options() if kind == "auto-ps1" else None,
     }
 
 
@@ -294,7 +318,7 @@ def _script_args(kind, sku_id):
 @login_required
 def activation():
     tab = request.args.get("tab", "windows")
-    if tab not in ("windows", "eval", "office", "odt", "gpo", "dns"):
+    if tab not in ("auto", "windows", "eval", "office", "odt", "gpo", "dns"):
         tab = "windows"
     catalog = kms.catalog()
     kind_for_tab = "office" if tab == "office" else "windows"
@@ -307,7 +331,11 @@ def activation():
                 if s["name"] == preferred:
                     sku_id = s["id"]
     fmt = request.args.get("fmt", "ps1" if tab == "eval" else "cmd")
-    if tab == "eval":
+    if tab == "auto":
+        sku_id = ""
+        fmt = "ps1"
+        kind = "auto-ps1"
+    elif tab == "eval":
         sku_id = ""
         kind = f"eval-{'ps1' if fmt == 'ps1' else 'cmd'}"
     elif tab == "odt":
@@ -328,7 +356,8 @@ def activation():
                            server_keys=sorted(scripts.SERVER_GVLK.items(), reverse=True),
                            host_is_ip=bool(re.match(r"^[0-9.]+$", args["host"]) or ":" in args["host"]),
                            odt=odt, odt_opts=args["odt"], odt_query=_odt_query(args["odt"]) if args["odt"] else {},
-                           odt_products=odt.products(args["odt"]) if args["odt"] else [])
+                           odt_products=odt.products(args["odt"]) if args["odt"] else [],
+                           auto_opts=args["auto"], auto_query=_auto_query(args["auto"]) if args["auto"] else {})
 
 
 @bp.route("/activation/download/<kind>")
@@ -344,13 +373,113 @@ def activation_download(kind):
 @bp.route("/products")
 @login_required
 def products():
-    q = (request.args.get("q") or "").strip().lower()
-    groups = []
-    for grp in kms.catalog():
-        skus = [s for s in grp["skus"] if not q or q in s["name"].lower() or q in grp["name"].lower()]
-        if skus:
-            groups.append(dict(grp, skus=skus))
-    return render_template("products.html", active="products", groups=groups, q=q)
+    q = (request.args.get("q") or "").strip()
+    cat = request.args.get("cat", "windows")
+    if cat not in kms.LIBRARY_CATEGORIES:
+        cat = "windows"
+    groups = kms.library(cat, q)
+    counts = {c: len(kms.library(c, q)) for c in kms.LIBRARY_CATEGORIES} if q else {}
+    opts = _auto_options()
+    host, port = kms.public_host(), store.get("kms.port")
+    return render_template("products.html", active="products", groups=groups, q=q, cat=cat, counts=counts,
+                           hp=scripts.hostport(host, port), host=host, port=port, auto_opts=opts,
+                           auto_query=_auto_query(opts), auto_code=scripts.generate("auto-ps1", host, port, auto=opts))
+
+
+# ---------------------------------------------------------------- activations
+
+@bp.route("/activations")
+@login_required
+def activations():
+    days = request.args.get("days", 30, type=int)
+    if days not in (7, 30, 90):
+        days = 30
+    ov = activity.overview(days)
+    return render_template("activations.html", active="activations", ov=ov, days=days, chart=activity.chart(ov["series"]),
+                           overdue_days=store.get("health.overdue_days"), risk_days=store.get("health.risk_days"),
+                           weekly=store.get("health.weekly_summary"), mail_on=bool(store.get("mail.enabled")),
+                           license_days=activity.LICENSE_DAYS)
+
+
+@bp.route("/activations/ignore", methods=["POST"])
+@login_required
+def activations_ignore():
+    key = request.form.get("key", "")
+    if key == "__reset__":
+        store.set("activity.ignored", [])
+        flash(_t("Ignored machines are shown again."), "ok")
+    elif "|" in key and len(key) < 400:
+        activity.set_ignored(key, True)
+        flash(_t("Machine hidden from the attention list."), "ok")
+    return redirect(url_for("main.activations", days=request.form.get("days", 30, type=int)))
+
+
+@bp.route("/activations/weekly", methods=["POST"])
+@login_required
+def activations_weekly():
+    on = not store.get("health.weekly_summary")
+    store.set("health.weekly_summary", on)
+    flash(_t("Weekly summary switched on. It is mailed every Monday at 08:00.") if on else _t("Weekly summary switched off."), "ok")
+    return redirect(url_for("main.activations"))
+
+
+# ---------------------------------------------------------------- health & alerts
+
+_HEALTH_NUMBERS = {"interval": (1, 60), "alert_after": (1, 20), "overdue_days": (8, 170), "risk_days": (9, 179),
+                   "backup_max_days": (1, 60), "disk_pct": (50, 99), "repeat_hours": (0, 168)}
+
+
+@bp.route("/health", methods=["GET", "POST"])
+@login_required
+def health_page():
+    if request.method == "POST":
+        try:
+            values = {k: _int(k, lo, hi) for k, (lo, hi) in _HEALTH_NUMBERS.items()}
+            if values["risk_days"] <= values["overdue_days"]:
+                raise ValueError("risk_days")
+        except ValueError:
+            flash(_t("Some values are not valid. Check the fields and try again."), "error")
+            return redirect(url_for("main.health_page"))
+        for k, v in values.items():
+            store.set(f"health.{k}", v)
+        for k in ("mail_recovery", "weekly_summary"):
+            store.set(f"health.{k}", bool(request.form.get(k)))
+        store.set("health.mail", {cid: bool(request.form.get(f"mail_{cid}")) for cid in health.CHECKS})
+        for f in ("notify_backup_ok", "notify_backup_fail", "notify_update", "notify_blocked"):
+            store.set(f"mail.{f}", bool(request.form.get(f)))
+        scheduler.reload()
+        flash(_t("Alert settings saved."), "ok")
+        if request.form.get("action") == "test":
+            return health_test()
+        return redirect(url_for("main.health_page"))
+    results = store.get("health.results") or []
+    if not results:
+        results = health.run(send=False)
+    s = store.section("health")
+    return render_template("health.html", active="health", results=results, s=s, alerts=health.alerts(8),
+                           mail_on={cid: health.mail_enabled(cid) for cid in health.CHECKS}, mail=store.section("mail"),
+                           last_run=store.get("health.last_run"), port=store.get("kms.port"),
+                           problems=sum(1 for r in results if r["status"] in ("warn", "err")))
+
+
+@bp.route("/health/run", methods=["POST"])
+@login_required
+def health_run():
+    store.set("health.remote_cache", {})
+    health.run()
+    flash(_t("All checks have run."), "ok")
+    return redirect(url_for("main.health_page"))
+
+
+@bp.route("/health/test", methods=["POST"])
+@login_required
+def health_test():
+    try:
+        health.send_test()
+        flash(_t("Test alert sent. Check the inbox of the recipients."), "ok")
+    except mailer.MailError as exc:
+        flash(_t("Sending failed: {err}", err=exc), "error")
+    return redirect(url_for("main.health_page"))
 
 
 # ---------------------------------------------------------------- settings
@@ -450,8 +579,6 @@ def mail():
         for f in ("from_name", "from_address", "reply_to"):
             store.set(f"mail.{f}", request.form.get(f, "").strip())
         store.set("mail.recipients", recips)
-        for f in ("notify_backup_ok", "notify_backup_fail", "notify_update", "notify_blocked"):
-            store.set(f"mail.{f}", bool(request.form.get(f)))
         flash(_t("Mail settings saved."), "ok")
         if request.form.get("action") == "test":
             return mail_test()

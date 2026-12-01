@@ -1,4 +1,4 @@
-"""Background jobs: scheduled backups and the daily update check."""
+"""Background jobs: backups, update check, activation history, health checks and the weekly summary."""
 import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -59,7 +59,24 @@ def reload():
                        misfire_grace_time=3600, coalesce=True, max_instances=1)
 
     _sched.add_job(_update_check, CronTrigger(hour=6, minute=17), id="update-check", coalesce=True)
+    _sched.add_job(_safe, CronTrigger(minute="*"), args=["activity"], id="activity-record", coalesce=True, max_instances=1)
+    every = max(1, min(60, int(store.get("health.interval") or 5)))
+    _sched.add_job(_safe, CronTrigger(minute=f"*/{every}"), args=["health"], id="health-checks", coalesce=True,
+                   max_instances=1, misfire_grace_time=120)
+    _sched.add_job(_safe, CronTrigger(day_of_week="mon", hour=8, minute=0), args=["weekly"], id="weekly-summary",
+                   coalesce=True, misfire_grace_time=6 * 3600)
     _sched.add_job(_blocked_check, CronTrigger(minute="*/15"), id="blocked-check", coalesce=True, max_instances=1)
+
+
+def _safe(job):
+    from . import activity, health
+    fn = {"activity": activity.record, "health": health.run, "weekly": health.weekly_summary}[job]
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001 - a background job must never crash the scheduler
+        log.warning("%s job failed: %s", job, exc)
+        if job != "activity":
+            store.log_event("warning", f"{job.capitalize()} job failed: {exc}")
 
 
 def _blocked_check():
