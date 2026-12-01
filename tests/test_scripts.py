@@ -178,7 +178,7 @@ def test_powershell_parses(kind, tmp_path):
         pytest.skip("pwsh not installed")
     f = tmp_path / "s.ps1"
     f.write_text(scripts.generate(kind, host="kms.lan", port=1688, key="W269N-WFGWX-YVC9B-4J6C9-T83GX"))
-    cmd = ("$e=$null; [System.Management.Automation.Language.Parser]::ParseFile($args[0],[ref]$null,[ref]$e) | Out-Null;"
-           " if ($e) { $e | ForEach-Object { $_.ToString() }; exit 1 }")
-    r = subprocess.run([pwsh, "-NoProfile", "-Command", cmd, str(f)], capture_output=True, text=True, timeout=120)
+    cmd = (f"$e=$null; [System.Management.Automation.Language.Parser]::ParseFile('{f}',[ref]$null,[ref]$e) | Out-Null;"
+           " if ($e) { $e | ForEach-Object { $_.ToString() }; exit 1 }; exit 0")
+    r = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
