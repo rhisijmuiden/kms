@@ -6,9 +6,10 @@ from . import odt as odt_mod
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]{1,253}$")
 _KEY_RE = re.compile(r"^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$")
 
-TYPES = ["windows-cmd", "windows-ps1", "eval-cmd", "eval-ps1", "office-cmd", "office-ps1", "odt-ps1", "odt-xml", "reg", "gpo", "dns", "status"]
+TYPES = ["auto-ps1", "windows-cmd", "windows-ps1", "eval-cmd", "eval-ps1", "office-cmd", "office-ps1", "odt-ps1", "odt-xml", "reg", "gpo", "dns", "status"]
 
 FILENAMES = {
+    "auto-ps1": "activate-any.ps1",
     "windows-cmd": "activate-windows.cmd",
     "windows-ps1": "activate-windows.ps1",
     "eval-cmd": "convert-eval-and-activate.cmd",
@@ -31,6 +32,39 @@ SERVER_GVLK = {
     20348: ("Windows Server 2022", {"ServerStandard": "VDYBN-27WPP-V4HQT-9VMD4-VMK7H", "ServerDatacenter": "WX4NM-KYWYW-QJJR4-XV3QB-6VM33"}),
     26100: ("Windows Server 2025", {"ServerStandard": "TVRH6-WHNXV-R9WG3-9XRFY-MY832", "ServerDatacenter": "D764K-2NDRG-47T6Q-P8T8W-YP6DF"}),
 }
+# Extra Windows Server editions that only the universal script handles (EditionID -> key per build).
+SERVER_GVLK_EXTRA = {
+    14393: {"ServerSolution": "JCKRF-N37P4-C2D82-9YXRT-4M63B"},
+    17763: {"ServerSolution": "WVDHN-86M7X-466P6-VHXV7-YY726"},
+    20348: {"ServerTurbine": "NTBV8-9K7Q8-V27C6-M2BTV-KHMXV"},
+    26100: {"ServerTurbine": "XGN3F-F394H-FD2MY-PP6FD-8MCRC"},
+}
+
+# Windows 10/11 client GVLKs per EditionID; the same key works for every build.
+CLIENT_GVLK = {
+    "Professional": "W269N-WFGWX-YVC9B-4J6C9-T83GX",
+    "ProfessionalN": "MH37W-N47XK-V7XM9-C7227-GCQG9",
+    "ProfessionalWorkstation": "NRG8B-VKK3Q-CXVCJ-9G2XF-6Q84J",
+    "ProfessionalWorkstationN": "9FNHH-K3HBT-3W4TD-6383H-6XYWF",
+    "ProfessionalEducation": "6TP4R-GNPTD-KYYHQ-7B7DP-J447Y",
+    "ProfessionalEducationN": "YVWGF-BXNMC-HTQYQ-CPQ99-66QFC",
+    "Education": "NW6C2-QMPVW-D7KKK-3GKT6-VCFB2",
+    "EducationN": "2WH4N-8QGBV-H22JP-CT43Q-MDWWJ",
+    "Enterprise": "NPPR9-FWDCX-D2C8J-H872K-2YT43",
+    "EnterpriseN": "DPH2V-TTNVB-4X9Q3-TJR4H-KHJW4",
+    "EnterpriseG": "YYVX9-NTFWV-6MDM3-9PT4T-4M68B",
+    "EnterpriseGN": "44RPN-FTY23-9VTTB-MP9BX-T84FV",
+}
+
+# LTSB/LTSC editions: the key depends on the release; the newest release at or below the build wins.
+LTSC_GVLK = {
+    "EnterpriseS": {10240: "WNMTR-4C88C-JK8YV-HQ7T2-76DF9", 14393: "DCPHK-NFMTC-H88MJ-PFHPY-QJ4BJ",
+                    17763: "M7XTQ-FN8P6-TTKYV-9D4CC-J462D"},
+    "EnterpriseSN": {10240: "2F77B-TNFGY-69QQF-B8YKP-D69TJ", 14393: "QFFDN-GRT3P-VKWWX-X7T3R-8B639",
+                     17763: "92NFX-8DJQP-P6BBQ-THF9C-7CG2H"},
+    "IoTEnterpriseS": {19044: "QPM6N-7J2WJ-P88HH-P3YRH-YY74H", 26100: "KBN8V-HFGQ4-MGXVD-347P6-PDQGT"},
+}
+
 EVAL_TARGETS = ("auto", "ServerStandard", "ServerDatacenter")
 EVAL_TASK = "KMS Console - finish activation"
 
@@ -255,6 +289,158 @@ echo [%date% %time%] %~1
 exit /b 0
 """
 
+_AUTO_PS1 = r"""#Requires -RunAsAdministrator
+# KMS Console - universal activation for Windows 10/11, Windows Server 2016-2025 and Office
+# Server: __HP__
+# Detects the edition and build, installs the matching public KMS client key (GVLK),
+# points the machine at this KMS server and activates. Safe to run again and again
+# (GPO startup script, Intune, PDQ): machines that are already activated here are skipped.
+#
+# Exit codes: 0 = activated or already fine, 1 = activation failed, 2 = edition cannot use KMS
+param([switch]$Force)
+$ErrorActionPreference = "Continue"
+
+$KmsHost   = "__HOST__"
+$KmsPort   = __PORT__
+$Kms       = "__HP__"
+$UseDns    = $__DNS__      # $true: let Windows find the server through the _vlmcs._tcp DNS record
+$DoOffice  = $__OFFICE__
+$SkipDone  = $__SKIP__
+$Dir       = "$env:ProgramData\KMSConsole"
+$Log       = "$Dir\activation.log"
+$slmgr     = "$env:windir\System32\slmgr.vbs"
+$WinApp    = "55c92734-d682-4d71-983e-d6ec3f16059f"
+$OfficeApp = "0ff1ce15-a989-479d-af46-f275c6370663"
+
+# Windows 10/11: one key per edition
+$clientKeys = @{
+__CLIENT__
+}
+# LTSB/LTSC: key per release, the newest release at or below this build is used
+$ltscKeys = @{
+__LTSC__
+}
+# Windows Server: key per build
+$serverKeys = @{
+__SERVER__
+}
+
+New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+function Log($msg) { $line = "[{0}] {1}: {2}" -f (Get-Date -Format s), $env:COMPUTERNAME, $msg; Write-Host $line; Add-Content -Path $Log -Value $line }
+function Run($file, $arguments) { cscript //nologo $file @arguments 2>&1 | Out-String | ForEach-Object { Add-Content -Path $Log -Value $_.Trim() } }
+
+function Get-Gvlk($edition, $build) {
+    if ($clientKeys.ContainsKey($edition)) { return $clientKeys[$edition] }
+    if ($ltscKeys.ContainsKey($edition)) {
+        $best = $ltscKeys[$edition].Keys | Where-Object { $_ -le $build } | Sort-Object -Descending | Select-Object -First 1
+        if ($best) { return $ltscKeys[$edition][$best] }
+    }
+    if ($serverKeys.ContainsKey($build) -and $serverKeys[$build].ContainsKey($edition)) { return $serverKeys[$build][$edition] }
+    return $null
+}
+
+function Get-WinLicense {
+    Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='$WinApp' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
+}
+
+function Test-Kms {
+    if ($UseDns) { return $true }
+    return [bool](Test-NetConnection -ComputerName $KmsHost -Port $KmsPort -InformationLevel Quiet -WarningAction SilentlyContinue)
+}
+
+function Set-KmsServer {
+    if ($UseDns) { Run $slmgr @("/ckms") } else { Run $slmgr @("/skms", $Kms) }
+}
+
+$cv      = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+$edition = $cv.EditionID
+$build   = [int]$cv.CurrentBuildNumber
+$result  = 0
+Log "Edition $edition, build $build, KMS server $(if ($UseDns) { 'from DNS' } else { $Kms })"
+
+if (-not (Test-Kms)) {
+    Log "Cannot reach $Kms. Check the network or firewall. Nothing changed."
+    exit 1
+}
+
+# ---- Windows ----
+$lic = Get-WinLicense
+$kmsHere = $lic -and $lic.LicenseStatus -eq 1 -and $lic.Description -like "*VOLUME_KMSCLIENT*" -and
+           ($UseDns -or $lic.KeyManagementServiceMachine -eq $KmsHost -or $lic.DiscoveredKeyManagementServiceMachineName -eq $KmsHost)
+if ($SkipDone -and $kmsHere -and -not $Force) {
+    Log "Windows is already activated by this KMS server. Skipped."
+} elseif ($edition -like "*Eval") {
+    Log "This is an Evaluation edition ($edition). Use the 'Server Evaluation to full' script from KMS Console to convert it first."
+    $result = 2
+} elseif ($edition -in @("Core", "CoreN", "CoreCountrySpecific", "CoreSingleLanguage")) {
+    Log "Windows Home ($edition) cannot be activated with KMS. Upgrade to Pro first. Windows not changed."
+    $result = 2
+} else {
+    $key = Get-Gvlk $edition $build
+    if ($key) {
+        Log "Installing the KMS client key for $edition"
+        Run $slmgr @("/ipk", $key)
+    } elseif ($lic -and $lic.Description -like "*VOLUME_KMSCLIENT*") {
+        Log "No key known for $edition, but a KMS client key is already installed. Keeping it."
+    } else {
+        Log "No KMS client key known for $edition on build $build. Windows not changed."
+        $result = 2
+    }
+    if ($result -eq 0) {
+        Set-KmsServer
+        $ok = $false
+        for ($i = 1; $i -le 5 -and -not $ok; $i++) {
+            Run $slmgr @("/ato")
+            $lic = Get-WinLicense
+            if ($lic -and $lic.LicenseStatus -eq 1) { $ok = $true; Log "Windows activated: $($lic.Name)" }
+            else { Log "Windows not activated yet (attempt $i of 5)"; Start-Sleep -Seconds 15 }
+        }
+        if (-not $ok) { Log "Windows activation failed (0xC004F074 = server not reachable, 0xC004F038 = not enough clients yet)."; $result = 1 }
+    }
+}
+
+# ---- Office (volume license editions 2010 to LTSC 2024) ----
+if ($DoOffice) {
+    $ospp = @("Office16", "Office15", "Office14") | ForEach-Object {
+        "$env:ProgramFiles\Microsoft Office\$_\OSPP.VBS"
+        "${env:ProgramFiles(x86)}\Microsoft Office\$_\OSPP.VBS"
+    } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $vl = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='$OfficeApp' AND PartialProductKey IS NOT NULL" |
+          Where-Object { $_.Description -like "*VOLUME_KMSCLIENT*" }
+    if (-not $ospp -or -not $vl) {
+        Log "No volume license Office found. Office skipped."
+    } elseif ($SkipDone -and -not $Force -and -not ($vl | Where-Object { $_.LicenseStatus -ne 1 })) {
+        Log "Office is already activated. Skipped."
+    } else {
+        Log "Activating Office with $ospp"
+        if ($UseDns) { Run $ospp @("/remhst") } else { Run $ospp @("/sethst:$KmsHost", "/setprt:$KmsPort") }
+        Run $ospp @("/act")
+        $left = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='$OfficeApp' AND PartialProductKey IS NOT NULL" |
+                Where-Object { $_.Description -like "*VOLUME_KMSCLIENT*" -and $_.LicenseStatus -ne 1 }
+        if ($left) { Log "Office activation failed for: $(($left | ForEach-Object Name) -join ', ')"; if ($result -eq 0) { $result = 1 } }
+        else { Log "Office activated" }
+    }
+}
+
+Log "Done (exit code $result). Log: $Log"
+exit $result
+"""
+
+
+def _auto_script(host, port, hp, office=True, skip=True, discovery=False):
+    client = "\n".join(f'    {ed} = "{k}"' for ed, k in CLIENT_GVLK.items())
+    ltsc = "\n".join("    {} = @{{ {} }}".format(ed, "; ".join(f'{b} = "{k}"' for b, k in rel.items()))
+                     for ed, rel in LTSC_GVLK.items())
+    server = []
+    for build, (name, keys) in SERVER_GVLK.items():
+        allk = dict(keys, **SERVER_GVLK_EXTRA.get(build, {}))
+        server.append("    {} = @{{ {} }}   # {}".format(build, "; ".join(f'{e} = "{k}"' for e, k in allk.items()), name))
+    flag = lambda v: "true" if v else "false"  # noqa: E731
+    out = (_AUTO_PS1.replace("__CLIENT__", client).replace("__LTSC__", ltsc).replace("__SERVER__", "\n".join(server))
+           .replace("__HOST__", host).replace("__PORT__", str(port)).replace("__HP__", hp)
+           .replace("__DNS__", flag(discovery)).replace("__OFFICE__", flag(office)).replace("__SKIP__", flag(skip)))
+    return crlf(out)
+
 
 def _eval_script(kind, host, port, hp, target):
     if target not in EVAL_TARGETS:
@@ -299,7 +485,8 @@ def crlf(text):
     return text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
-def generate(kind, host, port, key="", product="", office_dir="Office16", domain="lan", target="auto", odt=None):
+def generate(kind, host, port, key="", product="", office_dir="Office16", domain="lan", target="auto", odt=None,
+             auto=None):
     host = safe_host(host)
     port = int(port)
     key = safe_key(key)
@@ -337,6 +524,9 @@ if (-not (Test-NetConnection -ComputerName "{host}" -Port {port} -InformationLev
 cscript //nologo $slmgr /ato
 cscript //nologo $slmgr /xpr
 """)
+
+    if kind == "auto-ps1":
+        return _auto_script(host, port, hp, **(auto or {}))
 
     if kind in ("eval-ps1", "eval-cmd"):
         return _eval_script(kind, host, port, hp, target)
